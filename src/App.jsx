@@ -3,22 +3,45 @@ import { useState, useEffect, useMemo } from 'react';
 import {
   Flag, Star, Lock, Unlock, Trophy, Flame, AlertTriangle,
   Download, Upload, ExternalLink, CheckCircle2, RotateCcw,
-  BarChart3, Calendar, ArrowUp, ArrowDown, X, Plus, UserX
+  BarChart3, Calendar, ArrowUp, ArrowDown, X, Plus, UserX,
+  MapPin, Languages, Sparkles
 } from 'lucide-react';
-import { fetchSeasonCalendar, fetchRaceDetails, fetchWikiFacts } from './services/f1Api';
+import {
+  fetchSeasonCalendar,
+  fetchRaceDetails,
+  fetchWikiFacts,
+  fetchCircuitMap,
+} from './services/f1Api';
 
 const STORAGE_KEY = 'f1_watch_reviews_v1';
 const F1_POINTS = [25, 18, 15, 12, 10, 8, 6, 4, 2, 1];
-
 const createEmptyTop10 = () => Array(10).fill('');
 
+// Кольорові акценти конструкторів для яскравішого відображення
+function getTeamBadgeStyle(teamName = '') {
+  const name = teamName.toLowerCase();
+  if (name.includes('ferrari')) return 'bg-red-500/20 text-red-300 border-red-500/40';
+  if (name.includes('red bull')) return 'bg-indigo-500/20 text-indigo-300 border-indigo-500/40';
+  if (name.includes('mclaren')) return 'bg-orange-500/20 text-orange-300 border-orange-500/40';
+  if (name.includes('mercedes') || name.includes('brawn')) return 'bg-teal-500/20 text-teal-300 border-teal-500/40';
+  if (name.includes('williams')) return 'bg-sky-500/20 text-sky-300 border-sky-500/40';
+  if (name.includes('renault') || name.includes('alpine')) return 'bg-yellow-500/20 text-yellow-300 border-yellow-500/40';
+  if (name.includes('lotus') || name.includes('aston')) return 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40';
+  if (name.includes('sauber') || name.includes('alfa')) return 'bg-rose-500/20 text-rose-300 border-rose-500/40';
+  if (name.includes('force india') || name.includes('racing point')) return 'bg-pink-500/20 text-pink-300 border-pink-500/40';
+  if (name.includes('toro rosso') || name.includes('alphatauri') || name.includes('rb')) return 'bg-blue-500/20 text-blue-300 border-blue-500/40';
+  return 'bg-zinc-800 text-zinc-300 border-zinc-700';
+}
+
 export default function App() {
-  const [activeTab, setActiveTab] = useState('calendar'); // 'calendar' | 'stats'
+  const [activeTab, setActiveTab] = useState('calendar');
   const [year, setYear] = useState(2012);
   const [races, setRaces] = useState([]);
   const [selectedRace, setSelectedRace] = useState(null);
+  const [circuitMap, setCircuitMap] = useState(null);
   const [results, setResults] = useState([]);
   const [wikiFact, setWikiFact] = useState(null);
+  const [factLang, setFactLang] = useState('uk'); // 'uk' | 'en'
   const [loading, setLoading] = useState(false);
 
   const [reviews, setReviews] = useState(() => {
@@ -59,6 +82,7 @@ export default function App() {
     setSelectedRace(race);
     setResults([]);
     setWikiFact(null);
+    setCircuitMap(null);
     setDnfSelect('');
 
     const key = `${race.season}-${race.round}`;
@@ -72,9 +96,10 @@ export default function App() {
         fastestLapDriver: existing.fastestLapDriver || '',
         incidents: existing.incidents || '',
         notablePositions: existing.notablePositions || '',
-        userTop10: Array.isArray(existing.userTop10) && existing.userTop10.length === 10
-          ? existing.userTop10
-          : createEmptyTop10(),
+        userTop10:
+          Array.isArray(existing.userTop10) && existing.userTop10.length === 10
+            ? existing.userTop10
+            : createEmptyTop10(),
         dnfDrivers: Array.isArray(existing.dnfDrivers) ? existing.dnfDrivers : [],
       });
     } else {
@@ -90,7 +115,13 @@ export default function App() {
       });
     }
 
-    const raceResults = await fetchRaceDetails(race.season, race.round);
+    // Паралельно підтягуємо схему траси та список учасників
+    const [mapData, raceResults] = await Promise.all([
+      fetchCircuitMap(race.Circuit?.url),
+      fetchRaceDetails(race.season, race.round),
+    ]);
+
+    setCircuitMap(mapData);
     setResults(raceResults);
 
     if (existing) {
@@ -131,7 +162,6 @@ export default function App() {
     setWikiFact(null);
   };
 
-  // Управління позиціями Топ-10
   const updateTop10Slot = (index, driverFullName) => {
     setForm((prev) => {
       const updated = [...prev.userTop10];
@@ -139,7 +169,6 @@ export default function App() {
       return {
         ...prev,
         userTop10: updated,
-        // Якщо пілот у Топ-10, прибираємо його зі списку DNF
         dnfDrivers: driverFullName
           ? prev.dnfDrivers.filter((d) => d !== driverFullName)
           : prev.dnfDrivers,
@@ -197,7 +226,6 @@ export default function App() {
     reader.readAsText(file);
   };
 
-  // Алфавітний список пілотів для вибору без спойлерів
   const alphabeticalDrivers = useMemo(() => {
     return [...results]
       .map((r) => ({
@@ -208,7 +236,6 @@ export default function App() {
       .sort((a, b) => a.fullName.localeCompare(b.fullName));
   }, [results]);
 
-  // Агрегація статистики по всіх оцінених гонках
   const stats = useMemo(() => {
     const entries = Object.entries(reviews).map(([key, rev]) => {
       const [seasonStr, roundStr] = key.split('-');
@@ -229,7 +256,6 @@ export default function App() {
       ? (entries.reduce((acc, item) => acc + item.rating, 0) / totalRaces).toFixed(2)
       : '0.00';
 
-    // Рейтинг сезонів
     const seasonMap = {};
     entries.forEach((item) => {
       if (!seasonMap[item.season]) {
@@ -246,12 +272,8 @@ export default function App() {
       }))
       .sort((a, b) => b.avg - a.avg || b.count - a.count);
 
-    // Топ гонок
-    const topRaces = [...entries]
-      .sort((a, b) => b.rating - a.rating)
-      .slice(0, 10);
+    const topRaces = [...entries].sort((a, b) => b.rating - a.rating).slice(0, 10);
 
-    // Статистика пілотів
     const driverStats = {};
     const ensureDriver = (name) => {
       if (!driverStats[name]) {
@@ -287,7 +309,6 @@ export default function App() {
   const isUnlocked = currentKey ? Boolean(reviews[currentKey]?.unlocked) : false;
   const officialFastestLap = results.find((r) => r.FastestLap?.rank === '1');
 
-  // Словник реальних позицій для звірки після розблокування
   const officialPositionMap = useMemo(() => {
     const map = {};
     results.forEach((r) => {
@@ -302,27 +323,31 @@ export default function App() {
   }, [results]);
 
   return (
-    <div className="min-h-screen bg-zinc-950 text-zinc-100 font-sans">
+    <div className="min-h-screen bg-gradient-to-br from-zinc-950 via-slate-950 to-zinc-950 text-zinc-100 font-sans">
+      {/* Кольорова гоночна смужка зверху */}
+      <div className="h-1.5 w-full bg-gradient-to-r from-red-600 via-orange-500 to-amber-400" />
+
       {/* Шапка */}
-      <header className="border-b border-zinc-800 bg-zinc-900/80 backdrop-blur sticky top-0 z-10">
+      <header className="border-b border-zinc-800/80 bg-zinc-900/75 backdrop-blur-md sticky top-0 z-10">
         <div className="max-w-6xl mx-auto px-4 py-4 flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-3">
-            <div className="bg-red-600 p-2 rounded-lg">
+            <div className="bg-gradient-to-br from-red-600 to-orange-600 p-2.5 rounded-xl shadow-lg shadow-red-600/25">
               <Flag className="w-5 h-5 text-white" />
             </div>
             <div>
-              <h1 className="font-bold text-lg tracking-tight">F1 Archive Log</h1>
+              <h1 className="font-extrabold text-lg tracking-tight bg-gradient-to-r from-white via-zinc-100 to-red-300 bg-clip-text text-transparent">
+                F1 Archive Log
+              </h1>
               <p className="text-xs text-zinc-400">Антиспойлерний трекер перегляду Гран-прі</p>
             </div>
           </div>
 
-          {/* Навігація між календарем і статистикою */}
-          <nav className="flex items-center bg-zinc-950 p-1 rounded-xl border border-zinc-800">
+          <nav className="flex items-center bg-zinc-950/90 p-1 rounded-xl border border-zinc-800">
             <button
               onClick={() => setActiveTab('calendar')}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
+              className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
                 activeTab === 'calendar'
-                  ? 'bg-red-600 text-white'
+                  ? 'bg-gradient-to-r from-red-600 to-orange-600 text-white shadow-md shadow-red-600/20'
                   : 'text-zinc-400 hover:text-zinc-200'
               }`}
             >
@@ -330,9 +355,9 @@ export default function App() {
             </button>
             <button
               onClick={() => setActiveTab('stats')}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
+              className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
                 activeTab === 'stats'
-                  ? 'bg-red-600 text-white'
+                  ? 'bg-gradient-to-r from-red-600 to-orange-600 text-white shadow-md shadow-red-600/20'
                   : 'text-zinc-400 hover:text-zinc-200'
               }`}
             >
@@ -345,7 +370,7 @@ export default function App() {
               <select
                 value={year}
                 onChange={(e) => setYear(Number(e.target.value))}
-                className="bg-zinc-800 border border-zinc-700 rounded-lg px-3 py-1.5 text-sm font-medium focus:outline-none focus:border-red-500"
+                className="bg-zinc-800/90 border border-zinc-700 hover:border-red-500/60 rounded-lg px-3 py-1.5 text-sm font-semibold text-amber-300 focus:outline-none focus:border-red-500"
               >
                 {Array.from({ length: 2026 - 1950 + 1 }, (_, i) => 2026 - i).map((y) => (
                   <option key={y} value={y}>Сезон {y}</option>
@@ -356,13 +381,13 @@ export default function App() {
             <button
               onClick={exportJson}
               title="Експорт оцінок у JSON"
-              className="flex items-center gap-1.5 bg-zinc-800 hover:bg-zinc-700 px-3 py-1.5 rounded-lg text-xs font-medium border border-zinc-700 cursor-pointer"
+              className="flex items-center gap-1.5 bg-zinc-800/90 hover:bg-zinc-700 px-3 py-1.5 rounded-lg text-xs font-medium border border-zinc-700 cursor-pointer transition"
             >
-              <Download className="w-4 h-4" /> Експорт
+              <Download className="w-4 h-4 text-sky-400" /> Експорт
             </button>
 
-            <label className="flex items-center gap-1.5 bg-zinc-800 hover:bg-zinc-700 px-3 py-1.5 rounded-lg text-xs font-medium border border-zinc-700 cursor-pointer">
-              <Upload className="w-4 h-4" /> Імпорт
+            <label className="flex items-center gap-1.5 bg-zinc-800/90 hover:bg-zinc-700 px-3 py-1.5 rounded-lg text-xs font-medium border border-zinc-700 cursor-pointer transition">
+              <Upload className="w-4 h-4 text-emerald-400" /> Імпорт
               <input type="file" accept=".json" onChange={importJson} className="hidden" />
             </label>
           </div>
@@ -372,19 +397,22 @@ export default function App() {
       {activeTab === 'stats' ? (
         /* ВКЛАДКА СТАТИСТИКИ */
         <main className="max-w-6xl mx-auto px-4 py-6 space-y-6">
-          {/* Зведені картки */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-5">
-              <div className="text-xs uppercase tracking-wider text-zinc-400">Переглянуто й оцінено</div>
-              <div className="text-3xl font-bold mt-1">{stats.totalRaces} <span className="text-sm font-normal text-zinc-400">Гран-прі</span></div>
+            <div className="bg-gradient-to-br from-zinc-900 to-red-950/30 border border-red-500/30 rounded-2xl p-5">
+              <div className="text-xs uppercase tracking-wider text-red-300/80">Переглянуто й оцінено</div>
+              <div className="text-3xl font-extrabold mt-1 text-white">
+                {stats.totalRaces} <span className="text-sm font-normal text-zinc-400">Гран-прі</span>
+              </div>
             </div>
-            <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-5">
-              <div className="text-xs uppercase tracking-wider text-zinc-400">Середня оцінка видовищності</div>
-              <div className="text-3xl font-bold text-amber-400 mt-1">{stats.avgRating} <span className="text-sm font-normal text-zinc-400">/ 10</span></div>
+            <div className="bg-gradient-to-br from-zinc-900 to-amber-950/30 border border-amber-500/30 rounded-2xl p-5">
+              <div className="text-xs uppercase tracking-wider text-amber-300/80">Середня оцінка видовищності</div>
+              <div className="text-3xl font-extrabold text-amber-400 mt-1">
+                {stats.avgRating} <span className="text-sm font-normal text-zinc-400">/ 10</span>
+              </div>
             </div>
-            <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-5">
-              <div className="text-xs uppercase tracking-wider text-zinc-400">Охоплено сезонів</div>
-              <div className="text-3xl font-bold text-emerald-400 mt-1">{stats.seasonRanking.length}</div>
+            <div className="bg-gradient-to-br from-zinc-900 to-emerald-950/30 border border-emerald-500/30 rounded-2xl p-5">
+              <div className="text-xs uppercase tracking-wider text-emerald-300/80">Охоплено сезонів</div>
+              <div className="text-3xl font-extrabold text-emerald-400 mt-1">{stats.seasonRanking.length}</div>
             </div>
           </div>
 
@@ -394,25 +422,24 @@ export default function App() {
             </div>
           ) : (
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-              {/* Рейтинг сезонів */}
-              <div className="lg:col-span-5 bg-zinc-900 border border-zinc-800 rounded-2xl p-6 space-y-4">
+              <div className="lg:col-span-5 bg-zinc-900/90 border border-zinc-800 rounded-2xl p-6 space-y-4">
                 <h2 className="text-lg font-bold flex items-center gap-2">
-                  <Star className="w-5 h-5 text-amber-400" /> Рейтинг сезонів
+                  <Star className="w-5 h-5 text-amber-400 fill-amber-400" /> Рейтинг сезонів
                 </h2>
                 <div className="space-y-3">
                   {stats.seasonRanking.map((s) => (
-                    <div key={s.season} className="bg-zinc-950/60 border border-zinc-800 rounded-xl p-3">
+                    <div key={s.season} className="bg-zinc-950/70 border border-zinc-800 rounded-xl p-3.5">
                       <div className="flex items-center justify-between text-sm font-semibold">
-                        <span>Сезон {s.season}</span>
-                        <span className="text-amber-400">{s.avg} / 10</span>
+                        <span className="text-zinc-100">Сезон {s.season}</span>
+                        <span className="text-amber-400 font-bold">{s.avg} / 10</span>
                       </div>
-                      <div className="w-full bg-zinc-800 h-2 rounded-full mt-2 overflow-hidden">
+                      <div className="w-full bg-zinc-800 h-2.5 rounded-full mt-2 overflow-hidden">
                         <div
-                          className="bg-red-600 h-full rounded-full"
+                          className="bg-gradient-to-r from-red-600 via-orange-500 to-amber-400 h-full rounded-full"
                           style={{ width: `${(s.avg / 10) * 100}%` }}
                         />
                       </div>
-                      <div className="text-xs text-zinc-500 mt-1.5">
+                      <div className="text-xs text-zinc-400 mt-1.5">
                         Оцінено етапів: {s.count}
                       </div>
                     </div>
@@ -420,26 +447,27 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Топ найкращих гонок */}
-              <div className="lg:col-span-7 bg-zinc-900 border border-zinc-800 rounded-2xl p-6 space-y-4">
+              <div className="lg:col-span-7 bg-zinc-900/90 border border-zinc-800 rounded-2xl p-6 space-y-4">
                 <h2 className="text-lg font-bold flex items-center gap-2">
                   <Trophy className="w-5 h-5 text-red-500" /> Найкращі гонки за твоїми оцінками
                 </h2>
-                <div className="divide-y divide-zinc-800">
+                <div className="divide-y divide-zinc-800/80">
                   {stats.topRaces.map((race, idx) => (
                     <div key={race.key} className="py-3 flex items-center justify-between gap-3">
                       <div>
                         <div className="text-sm font-semibold">
-                          <span className="text-zinc-500 mr-2">#{idx + 1}</span>
+                          <span className={`mr-2 font-bold ${idx === 0 ? 'text-amber-400' : idx === 1 ? 'text-zinc-300' : idx === 2 ? 'text-orange-400' : 'text-zinc-500'}`}>
+                            #{idx + 1}
+                          </span>
                           {race.season} {race.raceName}
                         </div>
                         {race.breakthroughDriver && (
                           <div className="text-xs text-zinc-400 mt-0.5">
-                            Прорив: <span className="text-orange-400">{race.breakthroughDriver}</span>
+                            Прорив: <span className="text-orange-400 font-medium">{race.breakthroughDriver}</span>
                           </div>
                         )}
                       </div>
-                      <span className="bg-amber-500/15 text-amber-400 px-2.5 py-1 rounded-lg text-xs font-bold shrink-0">
+                      <span className="bg-gradient-to-r from-amber-500/20 to-orange-500/20 border border-amber-500/30 text-amber-300 px-3 py-1 rounded-lg text-xs font-bold shrink-0">
                         {race.rating} / 10
                       </span>
                     </div>
@@ -447,11 +475,10 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Зал слави пілотів за твоїми відмітками */}
               {stats.driverLeaderboard.length > 0 && (
-                <div className="lg:col-span-12 bg-zinc-900 border border-zinc-800 rounded-2xl p-6 space-y-4">
+                <div className="lg:col-span-12 bg-zinc-900/90 border border-zinc-800 rounded-2xl p-6 space-y-4">
                   <h2 className="text-lg font-bold flex items-center gap-2">
-                    <Flame className="w-5 h-5 text-orange-400" /> Персональний залік пілотів (за твоїми Топ-10 та номінаціями)
+                    <Flame className="w-5 h-5 text-orange-400" /> Персональний залік пілотів
                   </h2>
                   <div className="overflow-x-auto">
                     <table className="w-full text-sm text-left">
@@ -467,9 +494,9 @@ export default function App() {
                       <tbody className="divide-y divide-zinc-800/60">
                         {stats.driverLeaderboard.slice(0, 15).map((d) => (
                           <tr key={d.name} className="hover:bg-zinc-800/40">
-                            <td className="py-2.5 px-3 font-medium">{d.name}</td>
+                            <td className="py-2.5 px-3 font-semibold">{d.name}</td>
                             <td className="py-2.5 px-3 font-bold text-emerald-400">{d.customPoints}</td>
-                            <td className="py-2.5 px-3">{d.podiums}</td>
+                            <td className="py-2.5 px-3 text-amber-300">{d.podiums}</td>
                             <td className="py-2.5 px-3 text-orange-400">{d.breakthroughs}</td>
                             <td className="py-2.5 px-3 text-purple-400">{d.fastestLaps}</td>
                           </tr>
@@ -487,14 +514,17 @@ export default function App() {
         <main className="max-w-6xl mx-auto px-4 py-6 grid grid-cols-1 lg:grid-cols-12 gap-6">
           {/* Ліва колонка: Календар етапів */}
           <section className="lg:col-span-4 space-y-2">
-            <h2 className="text-sm font-semibold uppercase tracking-wider text-zinc-400 mb-3">
-              Календар {year} ({races.length} етапів)
+            <h2 className="text-sm font-semibold uppercase tracking-wider text-zinc-400 mb-3 flex items-center justify-between">
+              <span>Календар {year}</span>
+              <span className="text-xs bg-zinc-800 text-zinc-300 px-2 py-0.5 rounded-full">
+                {races.length} етапів
+              </span>
             </h2>
 
             {loading ? (
               <div className="text-sm text-zinc-400 py-8 text-center">Завантаження календаря...</div>
             ) : (
-              <div className="space-y-2 max-h-[80vh] overflow-y-auto pr-1">
+              <div className="space-y-2 max-h-[82vh] overflow-y-auto pr-1">
                 {races.map((race) => {
                   const key = `${race.season}-${race.round}`;
                   const review = reviews[key];
@@ -504,23 +534,25 @@ export default function App() {
                     <button
                       key={race.round}
                       onClick={() => handleSelectRace(race)}
-                      className={`w-full text-left p-3 rounded-xl border transition cursor-pointer flex items-center justify-between ${
+                      className={`w-full text-left p-3.5 rounded-xl border transition cursor-pointer flex items-center justify-between ${
                         active
-                          ? 'bg-zinc-800/90 border-red-500'
+                          ? 'bg-gradient-to-r from-red-950/60 via-zinc-900 to-zinc-900 border-red-500 shadow-md shadow-red-600/10'
+                          : review
+                          ? 'bg-zinc-900/90 border-emerald-500/25 hover:border-emerald-500/50'
                           : 'bg-zinc-900/60 border-zinc-800 hover:border-zinc-700'
                       }`}
                     >
                       <div>
-                        <div className="text-xs text-zinc-400">
-                          Етап {race.round} • {race.date}
+                        <div className="text-xs font-medium text-red-400">
+                          Етап {race.round} <span className="text-zinc-500">• {race.date}</span>
                         </div>
-                        <div className="font-semibold text-sm mt-0.5">{race.raceName}</div>
-                        <div className="text-xs text-zinc-500">{race.Circuit.circuitName}</div>
+                        <div className="font-bold text-sm mt-0.5 text-zinc-100">{race.raceName}</div>
+                        <div className="text-xs text-zinc-400">{race.Circuit.circuitName}</div>
                       </div>
 
                       {review ? (
-                        <div className="flex items-center gap-1 bg-amber-500/15 text-amber-400 px-2.5 py-1 rounded-lg text-xs font-bold">
-                          <Star className="w-3.5 h-3.5 fill-amber-400" />
+                        <div className="flex items-center gap-1 bg-amber-500/20 border border-amber-500/30 text-amber-300 px-2.5 py-1 rounded-lg text-xs font-bold">
+                          <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />
                           {review.rating}/10
                         </div>
                       ) : (
@@ -536,43 +568,83 @@ export default function App() {
           {/* Права колонка: Картка вражень + Розблоковані факти */}
           <section className="lg:col-span-8">
             {!selectedRace ? (
-              <div className="bg-zinc-900/40 border border-zinc-800/80 rounded-2xl p-12 text-center text-zinc-400">
-                Обери Гран-прі зі списку ліворуч, щоб записати враження від перегляду.
+              <div className="bg-gradient-to-br from-zinc-900/70 to-red-950/15 border border-zinc-800 rounded-2xl p-12 text-center space-y-2">
+                <Flag className="w-10 h-10 text-red-500/70 mx-auto mb-2" />
+                <div className="text-zinc-200 font-semibold">Обери Гран-прі зі списку ліворуч</div>
+                <p className="text-sm text-zinc-400">
+                  Побачиш схему траси, виставиш оцінку та розблокуєш цікаві факти українською.
+                </p>
               </div>
             ) : (
               <div className="space-y-6">
                 <form
                   onSubmit={handleSaveReview}
-                  className="bg-zinc-900 border border-zinc-800 rounded-2xl p-6 space-y-5"
+                  className="bg-zinc-900/90 border border-zinc-800 rounded-2xl p-6 space-y-5 shadow-xl"
                 >
-                  <div className="flex flex-wrap items-start justify-between gap-4 border-b border-zinc-800 pb-4">
-                    <div>
-                      <span className="text-xs font-semibold uppercase tracking-wider text-red-500">
-                        Сезон {selectedRace.season} • Етап {selectedRace.round}
-                      </span>
-                      <h2 className="text-2xl font-bold mt-1">{selectedRace.raceName}</h2>
-                      <p className="text-sm text-zinc-400">
-                        {selectedRace.Circuit.circuitName} ({selectedRace.Circuit.Location.locality})
-                      </p>
+                  {/* Шапка картки етапу + схема траси */}
+                  <div className="border-b border-zinc-800 pb-5 space-y-4">
+                    <div className="flex flex-wrap items-start justify-between gap-4">
+                      <div>
+                        <span className="inline-block text-xs font-bold uppercase tracking-wider bg-red-500/15 text-red-400 border border-red-500/30 px-2.5 py-0.5 rounded-md">
+                          Сезон {selectedRace.season} • Етап {selectedRace.round}
+                        </span>
+                        <h2 className="text-2xl font-extrabold mt-1.5 text-white">
+                          {selectedRace.raceName}
+                        </h2>
+                        <p className="text-sm text-zinc-300 flex items-center gap-1.5 mt-1">
+                          <MapPin className="w-4 h-4 text-orange-400 shrink-0" />
+                          <span>
+                            {selectedRace.Circuit.circuitName} ({selectedRace.Circuit.Location.locality},{' '}
+                            {selectedRace.Circuit.Location.country})
+                          </span>
+                        </p>
+                      </div>
+
+                      <div>
+                        {isUnlocked ? (
+                          <span className="inline-flex items-center gap-1.5 text-xs font-semibold bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 px-3 py-1.5 rounded-full">
+                            <Unlock className="w-3.5 h-3.5" /> Підсумки відкрито
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1.5 text-xs font-semibold bg-amber-500/15 border border-amber-500/30 text-amber-300 px-3 py-1.5 rounded-full">
+                            <Lock className="w-3.5 h-3.5" /> Спойлери приховано
+                          </span>
+                        )}
+                      </div>
                     </div>
 
-                    <div>
-                      {isUnlocked ? (
-                        <span className="inline-flex items-center gap-1.5 text-xs font-medium bg-emerald-500/15 text-emerald-400 px-3 py-1.5 rounded-full">
-                          <Unlock className="w-3.5 h-3.5" /> Підсумки відкрито
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center gap-1.5 text-xs font-medium bg-zinc-800 text-zinc-300 px-3 py-1.5 rounded-full">
-                          <Lock className="w-3.5 h-3.5" /> Спойлери приховано
-                        </span>
-                      )}
-                    </div>
+                    {/* Зображення / контур траси під назвою */}
+                    {circuitMap?.imageUrl && (
+                      <div className="bg-gradient-to-r from-zinc-950 via-slate-900 to-zinc-950 border border-zinc-800/90 rounded-xl p-4 flex flex-col sm:flex-row items-center gap-4">
+                        <div className="bg-white/95 rounded-lg p-3 shrink-0 shadow-inner">
+                          <img
+                            src={circuitMap.imageUrl}
+                            alt={`Схема траси ${selectedRace.Circuit.circuitName}`}
+                            className="h-32 sm:h-36 w-auto max-w-[260px] object-contain"
+                          />
+                        </div>
+                        <div className="text-center sm:text-left space-y-1">
+                          <div className="text-xs uppercase tracking-wider text-orange-400 font-semibold">
+                            Конфігурація автодрому
+                          </div>
+                          <div className="text-sm font-bold text-zinc-100">
+                            {selectedRace.Circuit.circuitName}
+                          </div>
+                          <div className="text-xs text-zinc-400">
+                            Дата проведення: {selectedRace.date}
+                          </div>
+                        </div>
+                      </div>
+                    )}
                   </div>
 
                   {/* Оцінка 1-10 */}
-                  <div>
-                    <label className="block text-sm font-medium text-zinc-300 mb-2">
-                      Загальна оцінка гонки: <span className="text-amber-400 font-bold text-lg">{form.rating} / 10</span>
+                  <div className="bg-zinc-950/60 border border-zinc-800/80 rounded-xl p-4">
+                    <label className="flex items-center justify-between text-sm font-semibold text-zinc-200 mb-2">
+                      <span>Загальна оцінка видовищності</span>
+                      <span className="bg-gradient-to-r from-amber-500 to-orange-500 text-zinc-950 font-extrabold px-3 py-0.5 rounded-lg text-base">
+                        {form.rating} / 10
+                      </span>
                     </label>
                     <input
                       type="range"
@@ -580,9 +652,9 @@ export default function App() {
                       max="10"
                       value={form.rating}
                       onChange={(e) => setForm({ ...form, rating: Number(e.target.value) })}
-                      className="w-full accent-red-600 cursor-pointer"
+                      className="w-full accent-red-500 cursor-pointer"
                     />
-                    <div className="flex justify-between text-xs text-zinc-500 mt-1">
+                    <div className="flex justify-between text-xs text-zinc-400 mt-1">
                       <span>1 (Нудьга)</span>
                       <span>5 (Нормально)</span>
                       <span>10 (Класика Ф1)</span>
@@ -591,14 +663,14 @@ export default function App() {
 
                   {/* Прорив гонки та Найкраще коло */}
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    <div>
-                      <label className="flex items-center gap-1.5 text-sm font-medium text-zinc-300 mb-1.5">
-                        <Flame className="w-4 h-4 text-orange-400" /> Прорив гонки (твій вибір)
+                    <div className="bg-orange-950/15 border border-orange-500/25 rounded-xl p-3.5">
+                      <label className="flex items-center gap-1.5 text-sm font-semibold text-orange-300 mb-2">
+                        <Flame className="w-4 h-4 text-orange-400" /> Прорив гонки
                       </label>
                       <select
                         value={form.breakthroughDriver}
                         onChange={(e) => setForm({ ...form, breakthroughDriver: e.target.value })}
-                        className="w-full bg-zinc-800 border border-zinc-700 rounded-lg px-3 py-2 text-sm"
+                        className="w-full bg-zinc-900 border border-zinc-700 rounded-lg px-3 py-2 text-sm"
                       >
                         <option value="">— Обери пілота —</option>
                         {alphabeticalDrivers.map((d) => (
@@ -609,14 +681,14 @@ export default function App() {
                       </select>
                     </div>
 
-                    <div>
-                      <label className="flex items-center gap-1.5 text-sm font-medium text-zinc-300 mb-1.5">
-                        <Trophy className="w-4 h-4 text-purple-400" /> Найкраще / найяскравіше коло
+                    <div className="bg-purple-950/15 border border-purple-500/25 rounded-xl p-3.5">
+                      <label className="flex items-center gap-1.5 text-sm font-semibold text-purple-300 mb-2">
+                        <Trophy className="w-4 h-4 text-purple-400" /> Найкраще коло
                       </label>
                       <select
                         value={form.fastestLapDriver}
                         onChange={(e) => setForm({ ...form, fastestLapDriver: e.target.value })}
-                        className="w-full bg-zinc-800 border border-zinc-700 rounded-lg px-3 py-2 text-sm"
+                        className="w-full bg-zinc-900 border border-zinc-700 rounded-lg px-3 py-2 text-sm"
                       >
                         <option value="">— Обери пілота —</option>
                         {alphabeticalDrivers.map((d) => (
@@ -631,7 +703,7 @@ export default function App() {
                   {/* Інтерактивний вибір Топ-10 позицій */}
                   <div className="bg-zinc-950/60 border border-zinc-800 rounded-xl p-4 space-y-3">
                     <div className="flex items-center justify-between">
-                      <span className="text-sm font-semibold text-zinc-200">
+                      <span className="text-sm font-semibold text-sky-300">
                         Відмітити фінішний Топ-10 (за переглядом)
                       </span>
                       <button
@@ -653,19 +725,21 @@ export default function App() {
                             key={idx}
                             className={`flex items-center gap-1.5 p-1.5 rounded-lg border ${
                               exactMatch
-                                ? 'bg-emerald-500/10 border-emerald-500/40'
+                                ? 'bg-emerald-500/15 border-emerald-500/50'
+                                : idx < 3
+                                ? 'bg-zinc-900/90 border-amber-500/20'
                                 : 'bg-zinc-900 border-zinc-800'
                             }`}
                           >
                             <span
-                              className={`w-8 text-center text-xs font-bold py-1 rounded ${
+                              className={`w-8 text-center text-xs font-extrabold py-1 rounded ${
                                 idx === 0
-                                  ? 'bg-amber-500/20 text-amber-400'
+                                  ? 'bg-amber-400 text-zinc-950'
                                   : idx === 1
-                                  ? 'bg-zinc-400/20 text-zinc-300'
+                                  ? 'bg-zinc-300 text-zinc-950'
                                   : idx === 2
-                                  ? 'bg-orange-700/30 text-orange-400'
-                                  : 'text-zinc-400'
+                                  ? 'bg-orange-500 text-white'
+                                  : 'bg-zinc-800 text-zinc-400'
                               }`}
                             >
                               P{idx + 1}
@@ -691,9 +765,9 @@ export default function App() {
                             {isUnlocked && selectedDriver && officialPos && (
                               <span
                                 title={`Офіційний фініш: P${officialPos.posText}`}
-                                className={`text-[11px] font-semibold px-1.5 py-0.5 rounded ${
+                                className={`text-[11px] font-bold px-1.5 py-0.5 rounded ${
                                   exactMatch
-                                    ? 'bg-emerald-500/20 text-emerald-400'
+                                    ? 'bg-emerald-500/25 text-emerald-300'
                                     : 'bg-zinc-800 text-zinc-400'
                                 }`}
                               >
@@ -726,15 +800,15 @@ export default function App() {
                   </div>
 
                   {/* Швидкі бейджі сходів (DNF) */}
-                  <div className="bg-zinc-950/60 border border-zinc-800 rounded-xl p-4 space-y-3">
-                    <label className="flex items-center gap-1.5 text-sm font-semibold text-zinc-200">
+                  <div className="bg-red-950/15 border border-red-500/25 rounded-xl p-4 space-y-3">
+                    <label className="flex items-center gap-1.5 text-sm font-semibold text-red-300">
                       <UserX className="w-4 h-4 text-red-400" /> Відмітити сходи (DNF)
                     </label>
                     <div className="flex gap-2">
                       <select
                         value={dnfSelect}
                         onChange={(e) => setDnfSelect(e.target.value)}
-                        className="flex-1 bg-zinc-800 border border-zinc-700 rounded-lg px-3 py-1.5 text-xs"
+                        className="flex-1 bg-zinc-900 border border-zinc-700 rounded-lg px-3 py-1.5 text-xs"
                       >
                         <option value="">— Обери пілота, який зійшов —</option>
                         {alphabeticalDrivers
@@ -748,7 +822,7 @@ export default function App() {
                       <button
                         type="button"
                         onClick={addDnfDriver}
-                        className="flex items-center gap-1 bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer"
+                        className="flex items-center gap-1 bg-red-600/25 hover:bg-red-600/40 text-red-200 border border-red-500/40 px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer"
                       >
                         <Plus className="w-3.5 h-3.5" /> Додати
                       </button>
@@ -759,7 +833,7 @@ export default function App() {
                         {form.dnfDrivers.map((driverName) => (
                           <span
                             key={driverName}
-                            className="inline-flex items-center gap-1.5 bg-red-500/15 text-red-300 border border-red-500/30 px-2.5 py-1 rounded-full text-xs"
+                            className="inline-flex items-center gap-1.5 bg-red-500/20 text-red-200 border border-red-500/40 px-2.5 py-1 rounded-full text-xs font-medium"
                           >
                             {driverName}
                             <button
@@ -777,7 +851,7 @@ export default function App() {
 
                   {/* Аварії та деталі сходів */}
                   <div>
-                    <label className="flex items-center gap-1.5 text-sm font-medium text-zinc-300 mb-1.5">
+                    <label className="flex items-center gap-1.5 text-sm font-semibold text-yellow-300 mb-1.5">
                       <AlertTriangle className="w-4 h-4 text-yellow-400" /> Нотатки про аварії, причини сходів, сейфті-кари
                     </label>
                     <textarea
@@ -785,13 +859,13 @@ export default function App() {
                       placeholder="На якому колі був завал, зіткнення чи відмова двигуна..."
                       value={form.incidents}
                       onChange={(e) => setForm({ ...form, incidents: e.target.value })}
-                      className="w-full bg-zinc-800 border border-zinc-700 rounded-lg px-3 py-2 text-sm"
+                      className="w-full bg-zinc-800/90 border border-zinc-700 rounded-lg px-3 py-2 text-sm"
                     />
                   </div>
 
                   {/* Що сподобалось */}
                   <div>
-                    <label className="block text-sm font-medium text-zinc-300 mb-1.5">
+                    <label className="block text-sm font-semibold text-emerald-300 mb-1.5">
                       Що сподобалось у гонці
                     </label>
                     <textarea
@@ -799,14 +873,14 @@ export default function App() {
                       placeholder="Тактика, обгони, дощ, боротьба за подіум..."
                       value={form.likedNotes}
                       onChange={(e) => setForm({ ...form, likedNotes: e.target.value })}
-                      className="w-full bg-zinc-800 border border-zinc-700 rounded-lg px-3 py-2 text-sm"
+                      className="w-full bg-zinc-800/90 border border-zinc-700 rounded-lg px-3 py-2 text-sm"
                     />
                   </div>
 
                   <div className="flex items-center justify-between pt-2">
                     <button
                       type="submit"
-                      className="flex items-center gap-2 bg-red-600 hover:bg-red-500 text-white font-semibold px-5 py-2.5 rounded-xl text-sm transition cursor-pointer"
+                      className="flex items-center gap-2 bg-gradient-to-r from-red-600 to-orange-600 hover:from-red-500 hover:to-orange-500 text-white font-bold px-5 py-2.5 rounded-xl text-sm shadow-lg shadow-red-600/25 transition cursor-pointer"
                     >
                       <CheckCircle2 className="w-4 h-4" />
                       {isUnlocked ? 'Оновити оцінку' : 'Зберегти та відкрити факти'}
@@ -826,34 +900,85 @@ export default function App() {
 
                 {/* Блок, який відкривається ТІЛЬКИ після оцінювання */}
                 {isUnlocked && (
-                  <div className="bg-zinc-900 border border-emerald-500/30 rounded-2xl p-6 space-y-6">
+                  <div className="bg-gradient-to-br from-zinc-900 via-zinc-900 to-emerald-950/25 border border-emerald-500/40 rounded-2xl p-6 space-y-6 shadow-xl">
+                    {/* Цікаві факти українською */}
                     <div>
-                      <h3 className="text-lg font-bold text-emerald-400 mb-2">
-                        Історичний контекст та факти про Гран-прі
-                      </h3>
+                      <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                        <h3 className="text-lg font-extrabold text-emerald-400 flex items-center gap-2">
+                          <Sparkles className="w-5 h-5" /> Цікаві факти та контекст Гран-прі
+                        </h3>
+
+                        {wikiFact && (
+                          <div className="flex items-center bg-zinc-950 p-1 rounded-lg border border-zinc-800 text-xs">
+                            <button
+                              type="button"
+                              onClick={() => setFactLang('uk')}
+                              className={`flex items-center gap-1 px-2.5 py-1 rounded font-semibold cursor-pointer ${
+                                factLang === 'uk'
+                                  ? 'bg-emerald-600 text-white'
+                                  : 'text-zinc-400 hover:text-zinc-200'
+                              }`}
+                            >
+                              <Languages className="w-3.5 h-3.5" /> УКР
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setFactLang('en')}
+                              className={`px-2.5 py-1 rounded font-semibold cursor-pointer ${
+                                factLang === 'en'
+                                  ? 'bg-emerald-600 text-white'
+                                  : 'text-zinc-400 hover:text-zinc-200'
+                              }`}
+                            >
+                              ENG
+                            </button>
+                          </div>
+                        )}
+                      </div>
+
                       {wikiFact ? (
-                        <div className="bg-zinc-950/70 border border-zinc-800 rounded-xl p-4 space-y-2">
-                          <p className="text-sm text-zinc-300 leading-relaxed">{wikiFact.extract}</p>
-                          <a
-                            href={wikiFact.url}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="inline-flex items-center gap-1 text-xs text-emerald-400 hover:underline"
-                          >
-                            Читати повну статтю про гонку <ExternalLink className="w-3 h-3" />
-                          </a>
+                        <div className="bg-zinc-950/80 border border-emerald-500/20 rounded-xl p-4 space-y-3">
+                          <div className="space-y-2 text-sm text-zinc-200 leading-relaxed">
+                            {(factLang === 'uk' ? wikiFact.ukExtract : wikiFact.enExtract)
+                              .split('\n')
+                              .filter(Boolean)
+                              .map((paragraph, index) => (
+                                <p key={index}>{paragraph}</p>
+                              ))}
+                          </div>
+                          <div className="flex flex-wrap items-center gap-4 pt-1 border-t border-zinc-800/80">
+                            <a
+                              href={wikiFact.url}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-400 hover:underline"
+                            >
+                              Читати повну статтю про гонку <ExternalLink className="w-3 h-3" />
+                            </a>
+                            {wikiFact.url !== wikiFact.enUrl && (
+                              <a
+                                href={wikiFact.enUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex items-center gap-1 text-xs text-zinc-400 hover:text-zinc-200"
+                              >
+                                Англійський оригінал <ExternalLink className="w-3 h-3" />
+                              </a>
+                            )}
+                          </div>
                         </div>
                       ) : (
                         <p className="text-sm text-zinc-400">Опис із Вікіпедії для цього етапу не знайдено.</p>
                       )}
                     </div>
 
+                    {/* Звірка з офіційними результатами */}
                     <div>
                       <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-                        <h3 className="text-lg font-bold">Офіційний протокол фінішу</h3>
+                        <h3 className="text-lg font-bold text-white">Офіційний протокол фінішу</h3>
                         {officialFastestLap && (
-                          <span className="text-xs bg-purple-500/15 text-purple-300 px-3 py-1 rounded-full">
-                            Офіційне найшвидше коло: {officialFastestLap.Driver.givenName}{' '}
+                          <span className="text-xs bg-purple-500/20 border border-purple-500/35 text-purple-200 px-3 py-1 rounded-full font-medium">
+                            Найшвидше коло: {officialFastestLap.Driver.givenName}{' '}
                             {officialFastestLap.Driver.familyName} ({officialFastestLap.FastestLap.Time.time})
                           </span>
                         )}
@@ -873,18 +998,41 @@ export default function App() {
                           <tbody className="divide-y divide-zinc-800/60">
                             {results.map((r) => {
                               const gained = Number(r.grid) > 0 ? Number(r.grid) - Number(r.position) : 0;
+                              const posNum = Number(r.position);
                               return (
                                 <tr key={r.Driver.driverId} className="hover:bg-zinc-800/40">
-                                  <td className="py-2 px-2 font-bold">{r.positionText}</td>
-                                  <td className="py-2 px-2">
+                                  <td className="py-2 px-2 font-extrabold">
+                                    <span
+                                      className={`inline-block w-6 text-center rounded ${
+                                        posNum === 1
+                                          ? 'bg-amber-400 text-zinc-950'
+                                          : posNum === 2
+                                          ? 'bg-zinc-300 text-zinc-950'
+                                          : posNum === 3
+                                          ? 'bg-orange-500 text-white'
+                                          : 'text-zinc-300'
+                                      }`}
+                                    >
+                                      {r.positionText}
+                                    </span>
+                                  </td>
+                                  <td className="py-2 px-2 font-medium">
                                     {r.Driver.givenName} {r.Driver.familyName}
                                     {gained >= 5 && (
-                                      <span className="ml-2 text-xs text-orange-400 font-medium">
-                                        (+{gained})
+                                      <span className="ml-2 text-xs bg-orange-500/20 text-orange-300 px-1.5 py-0.5 rounded font-semibold">
+                                        +{gained}
                                       </span>
                                     )}
                                   </td>
-                                  <td className="py-2 px-2 text-zinc-400">{r.Constructor.name}</td>
+                                  <td className="py-2 px-2">
+                                    <span
+                                      className={`text-xs px-2 py-0.5 rounded border font-medium ${getTeamBadgeStyle(
+                                        r.Constructor.name
+                                      )}`}
+                                    >
+                                      {r.Constructor.name}
+                                    </span>
+                                  </td>
                                   <td className="py-2 px-2 text-zinc-400">P{r.grid}</td>
                                   <td className="py-2 px-2 text-zinc-300">
                                     {r.Time?.time || r.status}
