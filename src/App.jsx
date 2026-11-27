@@ -4,7 +4,7 @@ import {
   Flag, Star, Lock, Unlock, Trophy, Flame, AlertTriangle,
   Download, Upload, ExternalLink, CheckCircle2, RotateCcw,
   BarChart3, Calendar, ArrowUp, ArrowDown, X, Plus, UserX,
-  MapPin, Languages, Sparkles
+  MapPin, Languages, Sparkles, Tag
 } from 'lucide-react';
 import {
   fetchSeasonCalendar,
@@ -14,10 +14,32 @@ import {
 } from './services/f1Api';
 
 const STORAGE_KEY = 'f1_watch_reviews_v1';
+const CUSTOM_TAGS_KEY = 'f1_custom_tags_v1';
 const F1_POINTS = [25, 18, 15, 12, 10, 8, 6, 4, 2, 1];
 const createEmptyTop10 = () => Array(10).fill('');
 
-// Кольорові акценти конструкторів для яскравішого відображення
+const PRESET_TAGS = [
+  { label: '🌧️ Дощова гонка', color: 'sky' },
+  { label: '🟡 Сейфті-кар', color: 'amber' },
+  { label: '🚩 Червоний прапор', color: 'red' },
+  { label: '⚔️ Битва за перемогу', color: 'orange' },
+  { label: '💥 Масовий завал', color: 'rose' },
+  { label: '🧠 Тактичний шедевр', color: 'purple' },
+  { label: '🔥 Обгін сезону', color: 'emerald' },
+  { label: '😱 Неочікуваний подіум', color: 'indigo' },
+];
+
+const TAG_COLOR_STYLES = {
+  sky: 'bg-sky-500/20 text-sky-300 border-sky-500/40',
+  amber: 'bg-amber-500/20 text-amber-300 border-amber-500/40',
+  red: 'bg-red-500/20 text-red-300 border-red-500/40',
+  orange: 'bg-orange-500/20 text-orange-300 border-orange-500/40',
+  rose: 'bg-rose-500/20 text-rose-300 border-rose-500/40',
+  purple: 'bg-purple-500/20 text-purple-300 border-purple-500/40',
+  emerald: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40',
+  indigo: 'bg-indigo-500/20 text-indigo-300 border-indigo-500/40',
+};
+
 function getTeamBadgeStyle(teamName = '') {
   const name = teamName.toLowerCase();
   if (name.includes('ferrari')) return 'bg-red-500/20 text-red-300 border-red-500/40';
@@ -41,8 +63,21 @@ export default function App() {
   const [circuitMap, setCircuitMap] = useState(null);
   const [results, setResults] = useState([]);
   const [wikiFact, setWikiFact] = useState(null);
-  const [factLang, setFactLang] = useState('uk'); // 'uk' | 'en'
+  const [factLang, setFactLang] = useState('uk');
   const [loading, setLoading] = useState(false);
+
+  // Збережені власні теги користувача, щоб вони були доступні у всіх гонках
+  const [savedCustomTags, setSavedCustomTags] = useState(() => {
+    try {
+      return JSON.parse(localStorage.getItem(CUSTOM_TAGS_KEY)) || [];
+    } catch {
+      return [];
+    }
+  });
+
+  const [newTagInput, setNewTagInput] = useState('');
+  const [newTagColor, setNewTagColor] = useState('emerald');
+  const [selectedStatTag, setSelectedStatTag] = useState('');
 
   const [reviews, setReviews] = useState(() => {
     try {
@@ -58,9 +93,9 @@ export default function App() {
     breakthroughDriver: '',
     fastestLapDriver: '',
     incidents: '',
-    notablePositions: '',
     userTop10: createEmptyTop10(),
     dnfDrivers: [],
+    tags: [], // [{ label: '...', color: '...' }]
   });
 
   const [dnfSelect, setDnfSelect] = useState('');
@@ -70,6 +105,10 @@ export default function App() {
   }, [reviews]);
 
   useEffect(() => {
+    localStorage.setItem(CUSTOM_TAGS_KEY, JSON.stringify(savedCustomTags));
+  }, [savedCustomTags]);
+
+  useEffect(() => {
     setLoading(true);
     setSelectedRace(null);
     fetchSeasonCalendar(year)
@@ -77,6 +116,14 @@ export default function App() {
       .catch(console.error)
       .finally(() => setLoading(false));
   }, [year]);
+
+  const allAvailableTags = useMemo(() => {
+    const map = new Map();
+    [...PRESET_TAGS, ...savedCustomTags].forEach((t) => {
+      map.set(t.label, t);
+    });
+    return Array.from(map.values());
+  }, [savedCustomTags]);
 
   const handleSelectRace = async (race) => {
     setSelectedRace(race);
@@ -95,12 +142,12 @@ export default function App() {
         breakthroughDriver: existing.breakthroughDriver || '',
         fastestLapDriver: existing.fastestLapDriver || '',
         incidents: existing.incidents || '',
-        notablePositions: existing.notablePositions || '',
         userTop10:
           Array.isArray(existing.userTop10) && existing.userTop10.length === 10
             ? existing.userTop10
             : createEmptyTop10(),
         dnfDrivers: Array.isArray(existing.dnfDrivers) ? existing.dnfDrivers : [],
+        tags: Array.isArray(existing.tags) ? existing.tags : [],
       });
     } else {
       setForm({
@@ -109,13 +156,12 @@ export default function App() {
         breakthroughDriver: '',
         fastestLapDriver: '',
         incidents: '',
-        notablePositions: '',
         userTop10: createEmptyTop10(),
         dnfDrivers: [],
+        tags: [],
       });
     }
 
-    // Паралельно підтягуємо схему траси та список учасників
     const [mapData, raceResults] = await Promise.all([
       fetchCircuitMap(race.Circuit?.url),
       fetchRaceDetails(race.season, race.round),
@@ -128,6 +174,32 @@ export default function App() {
       const fact = await fetchWikiFacts(race.url);
       setWikiFact(fact);
     }
+  };
+
+  const toggleTag = (tagObj) => {
+    setForm((prev) => {
+      const exists = prev.tags.some((t) => t.label === tagObj.label);
+      return {
+        ...prev,
+        tags: exists
+          ? prev.tags.filter((t) => t.label !== tagObj.label)
+          : [...prev.tags, tagObj],
+      };
+    });
+  };
+
+  const handleCreateCustomTag = () => {
+    const clean = newTagInput.trim();
+    if (!clean) return;
+    const tagObj = { label: clean, color: newTagColor };
+
+    if (!allAvailableTags.some((t) => t.label.toLowerCase() === clean.toLowerCase())) {
+      setSavedCustomTags((prev) => [...prev, tagObj]);
+    }
+    if (!form.tags.some((t) => t.label.toLowerCase() === clean.toLowerCase())) {
+      setForm((prev) => ({ ...prev, tags: [...prev.tags, tagObj] }));
+    }
+    setNewTagInput('');
   };
 
   const handleSaveReview = async (e) => {
@@ -203,7 +275,8 @@ export default function App() {
   };
 
   const exportJson = () => {
-    const blob = new Blob([JSON.stringify(reviews, null, 2)], { type: 'application/json' });
+    const payload = { reviews, customTags: savedCustomTags };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
@@ -218,7 +291,12 @@ export default function App() {
     reader.onload = (ev) => {
       try {
         const parsed = JSON.parse(ev.target.result);
-        setReviews(parsed);
+        if (parsed.reviews) {
+          setReviews(parsed.reviews);
+          if (Array.isArray(parsed.customTags)) setSavedCustomTags(parsed.customTags);
+        } else {
+          setReviews(parsed);
+        }
       } catch {
         alert('Некоректний JSON-файл');
       }
@@ -248,8 +326,13 @@ export default function App() {
         breakthroughDriver: rev.breakthroughDriver || '',
         fastestLapDriver: rev.fastestLapDriver || '',
         userTop10: Array.isArray(rev.userTop10) ? rev.userTop10 : [],
+        tags: Array.isArray(rev.tags) ? rev.tags : [],
       };
     });
+
+    const filteredEntries = selectedStatTag
+      ? entries.filter((e) => e.tags.some((t) => t.label === selectedStatTag))
+      : entries;
 
     const totalRaces = entries.length;
     const avgRating = totalRaces
@@ -272,7 +355,17 @@ export default function App() {
       }))
       .sort((a, b) => b.avg - a.avg || b.count - a.count);
 
-    const topRaces = [...entries].sort((a, b) => b.rating - a.rating).slice(0, 10);
+    const topRaces = [...filteredEntries].sort((a, b) => b.rating - a.rating).slice(0, 10);
+
+    // Підрахунок популярності тегів
+    const tagCounts = {};
+    entries.forEach((item) => {
+      item.tags.forEach((t) => {
+        if (!tagCounts[t.label]) tagCounts[t.label] = { ...t, count: 0 };
+        tagCounts[t.label].count += 1;
+      });
+    });
+    const usedTags = Object.values(tagCounts).sort((a, b) => b.count - a.count);
 
     const driverStats = {};
     const ensureDriver = (name) => {
@@ -302,8 +395,8 @@ export default function App() {
       (a, b) => b.customPoints - a.customPoints || b.breakthroughs - a.breakthroughs
     );
 
-    return { totalRaces, avgRating, seasonRanking, topRaces, driverLeaderboard };
-  }, [reviews]);
+    return { totalRaces, avgRating, seasonRanking, topRaces, driverLeaderboard, usedTags };
+  }, [reviews, selectedStatTag]);
 
   const currentKey = selectedRace ? `${selectedRace.season}-${selectedRace.round}` : null;
   const isUnlocked = currentKey ? Boolean(reviews[currentKey]?.unlocked) : false;
@@ -324,12 +417,11 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-zinc-950 via-slate-950 to-zinc-950 text-zinc-100 font-sans">
-      {/* Кольорова гоночна смужка зверху */}
       <div className="h-1.5 w-full bg-gradient-to-r from-red-600 via-orange-500 to-amber-400" />
 
       {/* Шапка */}
-      <header className="border-b border-zinc-800/80 bg-zinc-900/75 backdrop-blur-md sticky top-0 z-10">
-        <div className="max-w-6xl mx-auto px-4 py-4 flex flex-wrap items-center justify-between gap-4">
+      <header className="border-b border-zinc-800/80 bg-zinc-900/80 backdrop-blur-md sticky top-0 z-10">
+        <div className="max-w-6xl mx-auto px-4 py-3.5 flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-3">
             <div className="bg-gradient-to-br from-red-600 to-orange-600 p-2.5 rounded-xl shadow-lg shadow-red-600/25">
               <Flag className="w-5 h-5 text-white" />
@@ -448,22 +540,64 @@ export default function App() {
               </div>
 
               <div className="lg:col-span-7 bg-zinc-900/90 border border-zinc-800 rounded-2xl p-6 space-y-4">
-                <h2 className="text-lg font-bold flex items-center gap-2">
-                  <Trophy className="w-5 h-5 text-red-500" /> Найкращі гонки за твоїми оцінками
-                </h2>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="text-lg font-bold flex items-center gap-2">
+                    <Trophy className="w-5 h-5 text-red-500" /> Найкращі гонки
+                  </h2>
+                  {selectedStatTag && (
+                    <button
+                      onClick={() => setSelectedStatTag('')}
+                      className="text-xs text-zinc-400 hover:text-white flex items-center gap-1 cursor-pointer"
+                    >
+                      Скинути фільтр <X className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
+
+                {/* Фільтр за тегами */}
+                {stats.usedTags.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 pb-2 border-b border-zinc-800">
+                    {stats.usedTags.map((t) => {
+                      const active = selectedStatTag === t.label;
+                      return (
+                        <button
+                          key={t.label}
+                          onClick={() => setSelectedStatTag(active ? '' : t.label)}
+                          className={`text-xs px-2.5 py-1 rounded-full border transition cursor-pointer ${
+                            active
+                              ? 'ring-2 ring-white/60 ' + (TAG_COLOR_STYLES[t.color] || TAG_COLOR_STYLES.emerald)
+                              : (TAG_COLOR_STYLES[t.color] || TAG_COLOR_STYLES.emerald) + ' opacity-80 hover:opacity-100'
+                          }`}
+                        >
+                          {t.label} ({t.count})
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
                 <div className="divide-y divide-zinc-800/80">
                   {stats.topRaces.map((race, idx) => (
                     <div key={race.key} className="py-3 flex items-center justify-between gap-3">
-                      <div>
+                      <div className="space-y-1">
                         <div className="text-sm font-semibold">
                           <span className={`mr-2 font-bold ${idx === 0 ? 'text-amber-400' : idx === 1 ? 'text-zinc-300' : idx === 2 ? 'text-orange-400' : 'text-zinc-500'}`}>
                             #{idx + 1}
                           </span>
                           {race.season} {race.raceName}
                         </div>
-                        {race.breakthroughDriver && (
-                          <div className="text-xs text-zinc-400 mt-0.5">
-                            Прорив: <span className="text-orange-400 font-medium">{race.breakthroughDriver}</span>
+                        {race.tags.length > 0 && (
+                          <div className="flex flex-wrap gap-1">
+                            {race.tags.map((t) => (
+                              <span
+                                key={t.label}
+                                className={`text-[11px] px-2 py-0.5 rounded-full border ${
+                                  TAG_COLOR_STYLES[t.color] || TAG_COLOR_STYLES.emerald
+                                }`}
+                              >
+                                {t.label}
+                              </span>
+                            ))}
                           </div>
                         )}
                       </div>
@@ -534,7 +668,7 @@ export default function App() {
                     <button
                       key={race.round}
                       onClick={() => handleSelectRace(race)}
-                      className={`w-full text-left p-3.5 rounded-xl border transition cursor-pointer flex items-center justify-between ${
+                      className={`w-full text-left p-3.5 rounded-xl border transition cursor-pointer flex items-center justify-between gap-2 ${
                         active
                           ? 'bg-gradient-to-r from-red-950/60 via-zinc-900 to-zinc-900 border-red-500 shadow-md shadow-red-600/10'
                           : review
@@ -542,21 +676,21 @@ export default function App() {
                           : 'bg-zinc-900/60 border-zinc-800 hover:border-zinc-700'
                       }`}
                     >
-                      <div>
+                      <div className="min-w-0">
                         <div className="text-xs font-medium text-red-400">
                           Етап {race.round} <span className="text-zinc-500">• {race.date}</span>
                         </div>
-                        <div className="font-bold text-sm mt-0.5 text-zinc-100">{race.raceName}</div>
-                        <div className="text-xs text-zinc-400">{race.Circuit.circuitName}</div>
+                        <div className="font-bold text-sm mt-0.5 text-zinc-100 truncate">{race.raceName}</div>
+                        <div className="text-xs text-zinc-400 truncate">{race.Circuit.circuitName}</div>
                       </div>
 
                       {review ? (
-                        <div className="flex items-center gap-1 bg-amber-500/20 border border-amber-500/30 text-amber-300 px-2.5 py-1 rounded-lg text-xs font-bold">
+                        <div className="flex items-center gap-1 bg-amber-500/20 border border-amber-500/30 text-amber-300 px-2.5 py-1 rounded-lg text-xs font-bold shrink-0">
                           <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />
                           {review.rating}/10
                         </div>
                       ) : (
-                        <Lock className="w-4 h-4 text-zinc-600" />
+                        <Lock className="w-4 h-4 text-zinc-600 shrink-0" />
                       )}
                     </button>
                   );
@@ -572,7 +706,7 @@ export default function App() {
                 <Flag className="w-10 h-10 text-red-500/70 mx-auto mb-2" />
                 <div className="text-zinc-200 font-semibold">Обери Гран-прі зі списку ліворуч</div>
                 <p className="text-sm text-zinc-400">
-                  Побачиш схему траси, виставиш оцінку та розблокуєш цікаві факти українською.
+                  Побачиш компактну схему траси, виставиш оцінку, додаси теги та відкриєш факти українською.
                 </p>
               </div>
             ) : (
@@ -581,7 +715,7 @@ export default function App() {
                   onSubmit={handleSaveReview}
                   className="bg-zinc-900/90 border border-zinc-800 rounded-2xl p-6 space-y-5 shadow-xl"
                 >
-                  {/* Шапка картки етапу + схема траси */}
+                  {/* Шапка картки етапу + компактна схема траси */}
                   <div className="border-b border-zinc-800 pb-5 space-y-4">
                     <div className="flex flex-wrap items-start justify-between gap-4">
                       <div>
@@ -613,25 +747,29 @@ export default function App() {
                       </div>
                     </div>
 
-                    {/* Зображення / контур траси під назвою */}
+                    {/* Компактний блок схеми траси (жорстко обмежений по ширині та висоті) */}
                     {circuitMap?.imageUrl && (
-                      <div className="bg-gradient-to-r from-zinc-950 via-slate-900 to-zinc-950 border border-zinc-800/90 rounded-xl p-4 flex flex-col sm:flex-row items-center gap-4">
-                        <div className="bg-white/95 rounded-lg p-3 shrink-0 shadow-inner">
+                      <div className="bg-zinc-950/80 border border-zinc-800 rounded-xl p-3 flex items-center gap-4">
+                        <div
+                          className="bg-white rounded-lg p-2 shrink-0 flex items-center justify-center overflow-hidden"
+                          style={{ width: '190px', height: '115px' }}
+                        >
                           <img
                             src={circuitMap.imageUrl}
                             alt={`Схема траси ${selectedRace.Circuit.circuitName}`}
-                            className="h-32 sm:h-36 w-auto max-w-[260px] object-contain"
+                            style={{ maxWidth: '174px', maxHeight: '99px', width: 'auto', height: 'auto' }}
+                            className="object-contain"
                           />
                         </div>
-                        <div className="text-center sm:text-left space-y-1">
-                          <div className="text-xs uppercase tracking-wider text-orange-400 font-semibold">
-                            Конфігурація автодрому
+                        <div className="space-y-1 min-w-0">
+                          <div className="text-[11px] uppercase tracking-wider text-orange-400 font-bold">
+                            Конфігурація траси
                           </div>
-                          <div className="text-sm font-bold text-zinc-100">
+                          <div className="text-sm font-bold text-zinc-100 truncate">
                             {selectedRace.Circuit.circuitName}
                           </div>
                           <div className="text-xs text-zinc-400">
-                            Дата проведення: {selectedRace.date}
+                            Дата етапу: {selectedRace.date}
                           </div>
                         </div>
                       </div>
@@ -658,6 +796,72 @@ export default function App() {
                       <span>1 (Нудьга)</span>
                       <span>5 (Нормально)</span>
                       <span>10 (Класика Ф1)</span>
+                    </div>
+                  </div>
+
+                  {/* Блок тегів (пресети + створення власних тегів) */}
+                  <div className="bg-zinc-950/60 border border-zinc-800 rounded-xl p-4 space-y-3">
+                    <label className="flex items-center gap-1.5 text-sm font-semibold text-zinc-200">
+                      <Tag className="w-4 h-4 text-sky-400" /> Теги гонки (обери або створи власний)
+                    </label>
+
+                    <div className="flex flex-wrap gap-1.5">
+                      {allAvailableTags.map((tagObj) => {
+                        const isSelected = form.tags.some((t) => t.label === tagObj.label);
+                        const styleClass = TAG_COLOR_STYLES[tagObj.color] || TAG_COLOR_STYLES.emerald;
+                        return (
+                          <button
+                            key={tagObj.label}
+                            type="button"
+                            onClick={() => toggleTag(tagObj)}
+                            className={`text-xs px-2.5 py-1 rounded-full border font-medium transition cursor-pointer ${
+                              isSelected
+                                ? styleClass + ' ring-2 ring-white/60'
+                                : 'bg-zinc-900 border-zinc-700 text-zinc-400 hover:text-zinc-200'
+                            }`}
+                          >
+                            {tagObj.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {/* Додати власний тег */}
+                    <div className="flex flex-wrap sm:flex-nowrap gap-2 pt-1">
+                      <input
+                        type="text"
+                        placeholder="Власний тег (напр. #майстерклас_дощу)..."
+                        value={newTagInput}
+                        onChange={(e) => setNewTagInput(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            handleCreateCustomTag();
+                          }
+                        }}
+                        className="flex-1 bg-zinc-900 border border-zinc-700 rounded-lg px-3 py-1.5 text-xs focus:outline-none focus:border-sky-500"
+                      />
+                      <select
+                        value={newTagColor}
+                        onChange={(e) => setNewTagColor(e.target.value)}
+                        className="bg-zinc-900 border border-zinc-700 rounded-lg px-2.5 py-1.5 text-xs"
+                      >
+                        <option value="emerald">Зелений</option>
+                        <option value="sky">Блакитний</option>
+                        <option value="amber">Золотий</option>
+                        <option value="red">Червоний</option>
+                        <option value="orange">Помаранчевий</option>
+                        <option value="purple">Фіолетовий</option>
+                        <option value="rose">Малиновий</option>
+                        <option value="indigo">Синій</option>
+                      </select>
+                      <button
+                        type="button"
+                        onClick={handleCreateCustomTag}
+                        className="flex items-center gap-1 bg-sky-600/25 hover:bg-sky-600/40 text-sky-200 border border-sky-500/40 px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" /> Додати тег
+                      </button>
                     </div>
                   </div>
 
@@ -901,7 +1105,6 @@ export default function App() {
                 {/* Блок, який відкривається ТІЛЬКИ після оцінювання */}
                 {isUnlocked && (
                   <div className="bg-gradient-to-br from-zinc-900 via-zinc-900 to-emerald-950/25 border border-emerald-500/40 rounded-2xl p-6 space-y-6 shadow-xl">
-                    {/* Цікаві факти українською */}
                     <div>
                       <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
                         <h3 className="text-lg font-extrabold text-emerald-400 flex items-center gap-2">

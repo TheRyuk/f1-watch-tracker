@@ -5,5 +5,5 @@ import tailwindcss from '@tailwindcss/vite';
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
-  base: '/f1-watch-tracker/', // Заміни на назву свого GitHub-репозиторію
+  base: '/f1-watch-tracker/',
 });
