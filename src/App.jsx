@@ -64,7 +64,8 @@ function getTeamBadgeStyle(teamName = '') {
 
 export default function App() {
   const [activeTab, setActiveTab] = useState('calendar');
-  const [year, setYear] = useState(2012);
+  const currentYear = new Date().getFullYear();
+  const [year, setYear] = useState(currentYear);
   const [races, setRaces] = useState([]);
   const [selectedRace, setSelectedRace] = useState(null);
   const [circuitMap, setCircuitMap] = useState(null);
@@ -551,7 +552,7 @@ export default function App() {
                 onChange={(e) => setYear(Number(e.target.value))}
                 className="bg-zinc-800/90 border border-zinc-700 hover:border-red-500/60 rounded-lg px-3 py-1.5 text-sm font-semibold text-amber-300 focus:outline-none focus:border-red-500"
               >
-                {Array.from({ length: 2026 - 1950 + 1 }, (_, i) => 2026 - i).map((y) => (
+                {Array.from({ length: currentYear - 1950 + 1 }, (_, i) => currentYear - i).map((y) => (
                   <option key={y} value={y}>Сезон {y}</option>
                 ))}
               </select>
