@@ -4,7 +4,8 @@ import {
   Flag, Star, Lock, Unlock, Trophy, Flame, AlertTriangle,
   Download, Upload, ExternalLink, CheckCircle2, RotateCcw,
   BarChart3, Calendar, ArrowUp, ArrowDown, ArrowLeft, X, Plus, UserX,
-  MapPin, Languages, Sparkles, Tag, Cloud, CloudOff, RefreshCw, KeyRound
+  MapPin, Languages, Sparkles, Tag, Cloud, CloudOff, RefreshCw, KeyRound,
+  TrendingUp
 } from 'lucide-react';
 import {
   fetchSeasonCalendar,
@@ -62,6 +63,13 @@ function getTeamBadgeStyle(teamName = '') {
   return 'bg-zinc-800 text-zinc-300 border-zinc-700';
 }
 
+function getRatingDotColor(rating) {
+  if (rating >= 9) return '#fbbf24'; // amber-400
+  if (rating >= 7) return '#34d399'; // emerald-400
+  if (rating >= 5) return '#fb923c'; // orange-400
+  return '#f87171'; // red-400
+}
+
 export default function App() {
   const [activeTab, setActiveTab] = useState('calendar');
   const currentYear = new Date().getFullYear();
@@ -97,6 +105,10 @@ export default function App() {
   const [newTagInput, setNewTagInput] = useState('');
   const [newTagColor, setNewTagColor] = useState('emerald');
   const [selectedStatTag, setSelectedStatTag] = useState('');
+
+  // Стан для інтерактивного графіка сезону у вкладці статистики
+  const [chartSeason, setChartSeason] = useState('');
+  const [activeChartRound, setActiveChartRound] = useState(null);
 
   const [reviews, setReviews] = useState(() => {
     try {
@@ -406,8 +418,8 @@ export default function App() {
       const [seasonStr, roundStr] = key.split('-');
       return {
         key,
-        season: rev.season || seasonStr,
-        round: rev.round || roundStr,
+        season: String(rev.season || seasonStr),
+        round: Number(rev.round || roundStr),
         raceName: rev.raceName || `Етап #${roundStr} (${seasonStr})`,
         rating: Number(rev.rating) || 0,
         breakthroughDriver: rev.breakthroughDriver || '',
@@ -441,6 +453,9 @@ export default function App() {
         avg: Number((s.sum / s.count).toFixed(2)),
       }))
       .sort((a, b) => b.avg - a.avg || b.count - a.count);
+
+    // Доступні сезони для графіка (від новішого до старішого)
+    const availableChartSeasons = Object.keys(seasonMap).sort((a, b) => Number(b) - Number(a));
 
     const topRaces = [...filteredEntries].sort((a, b) => b.rating - a.rating).slice(0, 10);
 
@@ -481,8 +496,62 @@ export default function App() {
       (a, b) => b.customPoints - a.customPoints || b.breakthroughs - a.breakthroughs
     );
 
-    return { totalRaces, avgRating, seasonRanking, topRaces, driverLeaderboard, usedTags };
+    return {
+      entries,
+      totalRaces,
+      avgRating,
+      seasonRanking,
+      availableChartSeasons,
+      topRaces,
+      driverLeaderboard,
+      usedTags,
+    };
   }, [reviews, selectedStatTag]);
+
+  // Автоматично обираємо актуальний сезон для графіка, якщо ще не обрано або його видалено
+  const effectiveChartSeason = useMemo(() => {
+    if (chartSeason && stats.availableChartSeasons.includes(chartSeason)) {
+      return chartSeason;
+    }
+    return stats.availableChartSeasons[0] || '';
+  }, [chartSeason, stats.availableChartSeasons]);
+
+  // Точки графіка, відсортовані за номером етапу (Round 1 -> Round N)
+  const seasonChartData = useMemo(() => {
+    if (!effectiveChartSeason) return { points: [], avg: 0 };
+    const seasonEntries = stats.entries
+      .filter((e) => e.season === effectiveChartSeason)
+      .sort((a, b) => a.round - b.round);
+
+    const avg = seasonEntries.length
+      ? Number(
+          (seasonEntries.reduce((sum, item) => sum + item.rating, 0) / seasonEntries.length).toFixed(2)
+        )
+      : 0;
+
+    return { points: seasonEntries, avg };
+  }, [effectiveChartSeason, stats.entries]);
+
+  const selectedChartPoint = useMemo(() => {
+    if (!seasonChartData.points.length) return null;
+    return (
+      seasonChartData.points.find((p) => p.round === activeChartRound) ||
+      seasonChartData.points[seasonChartData.points.length - 1]
+    );
+  }, [seasonChartData.points, activeChartRound]);
+
+  const handleOpenRaceFromStats = async (seasonStr, roundNum) => {
+    const targetYear = Number(seasonStr);
+    setActiveTab('calendar');
+    if (targetYear !== year) {
+      setYear(targetYear);
+    }
+    const seasonRaces = targetYear === year ? races : await fetchSeasonCalendar(targetYear);
+    const found = seasonRaces.find((r) => Number(r.round) === Number(roundNum));
+    if (found) {
+      handleSelectRace(found);
+    }
+  };
 
   const currentKey = selectedRace ? `${selectedRace.season}-${selectedRace.round}` : null;
   const isUnlocked = currentKey ? Boolean(reviews[currentKey]?.unlocked) : false;
@@ -505,10 +574,9 @@ export default function App() {
     <div className="min-h-screen bg-gradient-to-br from-zinc-950 via-slate-950 to-zinc-950 text-zinc-100 font-sans overflow-x-hidden">
       <div className="h-1 w-full bg-gradient-to-r from-red-600 via-orange-500 to-amber-400" />
 
-      {/* Адаптивна шапка (не фіксується на смартфоні, щоб не перекривати контент) */}
+      {/* Адаптивна шапка */}
       <header className="border-b border-zinc-800/80 bg-zinc-900/90 backdrop-blur-md lg:sticky lg:top-0 z-10">
         <div className="max-w-6xl mx-auto px-3 sm:px-4 py-2.5 sm:py-3.5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2.5 sm:gap-3">
-          {/* Рядок 1: Логотип + кнопки хмари / бекапу на мобільному */}
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2.5 min-w-0">
               <div className="bg-gradient-to-br from-red-600 to-orange-600 p-2 rounded-xl shadow-lg shadow-red-600/25 shrink-0">
@@ -524,7 +592,6 @@ export default function App() {
               </div>
             </div>
 
-            {/* На мобільному переносимо Gist Sync і бекап у правий верхній кут */}
             <div className="flex items-center gap-1.5 lg:hidden">
               <button
                 onClick={() => setSyncModalOpen(true)}
@@ -564,7 +631,6 @@ export default function App() {
             </div>
           </div>
 
-          {/* Рядок 2: Навігація + селектор сезону */}
           <div className="flex items-center justify-between gap-2">
             <nav className="flex items-center bg-zinc-950/90 p-1 rounded-xl border border-zinc-800 flex-1 sm:flex-initial">
               <button
@@ -602,7 +668,6 @@ export default function App() {
             )}
           </div>
 
-          {/* Десктопні кнопки Gist Sync / Експорт / Імпорт */}
           <div className="hidden lg:flex items-center gap-2">
             <button
               onClick={() => setSyncModalOpen(true)}
@@ -751,6 +816,290 @@ export default function App() {
             </div>
           ) : (
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-6">
+              {/* ВІЗУАЛЬНИЙ ГРАФІК ДИНАМІКИ ОЦІНОК ПО ЕТАПАХ СЕЗОНУ */}
+              {seasonChartData.points.length > 0 && (
+                <div className="lg:col-span-12 bg-zinc-900/90 border border-zinc-800 rounded-2xl p-4 sm:p-6 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <h2 className="text-base sm:text-lg font-bold flex items-center gap-2 text-white">
+                        <TrendingUp className="w-5 h-5 text-red-500 shrink-0" />
+                        Динаміка оцінок по етапах сезону
+                      </h2>
+                      <p className="text-xs text-zinc-400 mt-0.5">
+                        Середня оцінка за сезон {effectiveChartSeason}:{' '}
+                        <span className="text-amber-400 font-bold">{seasonChartData.avg} / 10</span>
+                      </p>
+                    </div>
+
+                    <select
+                      value={effectiveChartSeason}
+                      onChange={(e) => {
+                        setChartSeason(e.target.value);
+                        setActiveChartRound(null);
+                      }}
+                      className="bg-zinc-950 border border-zinc-700 hover:border-red-500/60 rounded-xl px-3 py-1.5 text-xs sm:text-sm font-bold text-amber-300 focus:outline-none"
+                    >
+                      {stats.availableChartSeasons.map((s) => (
+                        <option key={s} value={s}>
+                          Сезон {s}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {/* Адаптивний контейнер графіка (з горизонтальною прокруткою на смартфоні для довгих сезонів) */}
+                  <div className="overflow-x-auto pb-2">
+                    {(() => {
+                      const pts = seasonChartData.points;
+                      const pointSpacing = 62;
+                      const leftPad = 38;
+                      const rightPad = 28;
+                      const topPad = 24;
+                      const bottomPad = 34;
+                      const plotHeight = 160;
+                      const svgHeight = topPad + plotHeight + bottomPad;
+                      const svgWidth = Math.max(
+                        340,
+                        leftPad + rightPad + Math.max(1, pts.length - 1) * pointSpacing
+                      );
+
+                      const getX = (index) =>
+                        pts.length === 1
+                          ? svgWidth / 2
+                          : leftPad + index * pointSpacing;
+
+                      const getY = (rating) =>
+                        topPad + plotHeight - ((rating - 1) / 9) * plotHeight;
+
+                      const coords = pts.map((p, i) => ({
+                        ...p,
+                        x: getX(i),
+                        y: getY(p.rating),
+                      }));
+
+                      const linePath = coords
+                        .map((c, idx) => `${idx === 0 ? 'M' : 'L'} ${c.x} ${c.y}`)
+                        .join(' ');
+
+                      const areaPath =
+                        coords.length > 1
+                          ? `${linePath} L ${coords[coords.length - 1].x} ${topPad + plotHeight} L ${coords[0].x} ${topPad + plotHeight} Z`
+                          : '';
+
+                      const avgY = getY(Math.max(1, Math.min(10, seasonChartData.avg)));
+
+                      return (
+                        <svg
+                          width={svgWidth}
+                          height={svgHeight}
+                          viewBox={`0 0 ${svgWidth} ${svgHeight}`}
+                          className="block select-none"
+                        >
+                          <defs>
+                            <linearGradient id="f1ChartArea" x1="0" y1="0" x2="0" y2="1">
+                              <stop offset="0%" stopColor="#ef4444" stopOpacity="0.32" />
+                              <stop offset="100%" stopColor="#ef4444" stopOpacity="0.0" />
+                            </linearGradient>
+                            <linearGradient id="f1ChartLine" x1="0" y1="0" x2="1" y2="0">
+                              <stop offset="0%" stopColor="#ef4444" />
+                              <stop offset="50%" stopColor="#f97316" />
+                              <stop offset="100%" stopColor="#fbbf24" />
+                            </linearGradient>
+                          </defs>
+
+                          {/* Горизонтальні лінії сітки (оцінки 1, 4, 7, 10) */}
+                          {[1, 4, 7, 10].map((tick) => {
+                            const y = getY(tick);
+                            return (
+                              <g key={tick}>
+                                <line
+                                  x1={leftPad - 8}
+                                  y1={y}
+                                  x2={svgWidth - rightPad + 8}
+                                  y2={y}
+                                  stroke="#27272a"
+                                  strokeWidth="1"
+                                />
+                                <text
+                                  x={leftPad - 14}
+                                  y={y + 4}
+                                  textAnchor="end"
+                                  fill="#71717a"
+                                  fontSize="11"
+                                  fontWeight="600"
+                                >
+                                  {tick}
+                                </text>
+                              </g>
+                            );
+                          })}
+
+                          {/* Пунктирна лінія середньої оцінки сезону */}
+                          {pts.length > 1 && (
+                            <line
+                              x1={leftPad - 8}
+                              y1={avgY}
+                              x2={svgWidth - rightPad + 8}
+                              y2={avgY}
+                              stroke="#fbbf24"
+                              strokeOpacity="0.45"
+                              strokeWidth="1.2"
+                              strokeDasharray="4 4"
+                            />
+                          )}
+
+                          {/* Градієнтна заливка під кривою */}
+                          {areaPath && <path d={areaPath} fill="url(#f1ChartArea)" />}
+
+                          {/* Основна крива */}
+                          {coords.length > 1 && (
+                            <path
+                              d={linePath}
+                              fill="none"
+                              stroke="url(#f1ChartLine)"
+                              strokeWidth="3"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                            />
+                          )}
+
+                          {/* Точки етапів */}
+                          {coords.map((pt) => {
+                            const isSelected = selectedChartPoint?.round === pt.round;
+                            const dotColor = getRatingDotColor(pt.rating);
+
+                            return (
+                              <g
+                                key={pt.key}
+                                onClick={() => setActiveChartRound(pt.round)}
+                                onMouseEnter={() => setActiveChartRound(pt.round)}
+                                className="cursor-pointer"
+                              >
+                                {/* Невидима широка зона для зручного натискання пальцем */}
+                                <rect
+                                  x={pt.x - 22}
+                                  y={topPad - 10}
+                                  width="44"
+                                  height={plotHeight + 35}
+                                  fill="transparent"
+                                />
+
+                                {/* Вертикальний індикатор вибраної точки */}
+                                {isSelected && (
+                                  <line
+                                    x1={pt.x}
+                                    y1={topPad}
+                                    x2={pt.x}
+                                    y2={topPad + plotHeight}
+                                    stroke={dotColor}
+                                    strokeOpacity="0.4"
+                                    strokeWidth="1.5"
+                                  />
+                                )}
+
+                                {/* Зовнішнє світіння активної точки */}
+                                {isSelected && (
+                                  <circle
+                                    cx={pt.x}
+                                    cy={pt.y}
+                                    r="11"
+                                    fill={dotColor}
+                                    fillOpacity="0.22"
+                                  />
+                                )}
+
+                                {/* Сама точка */}
+                                <circle
+                                  cx={pt.x}
+                                  cy={pt.y}
+                                  r={isSelected ? '6.5' : '5'}
+                                  fill={dotColor}
+                                  stroke="#09090b"
+                                  strokeWidth="2"
+                                />
+
+                                {/* Підпис балу над точкою */}
+                                <text
+                                  x={pt.x}
+                                  y={pt.y - 10}
+                                  textAnchor="middle"
+                                  fill={isSelected ? '#ffffff' : '#d4d4d8'}
+                                  fontSize="11"
+                                  fontWeight="700"
+                                >
+                                  {pt.rating}
+                                </text>
+
+                                {/* Номер етапу під віссю X */}
+                                <text
+                                  x={pt.x}
+                                  y={topPad + plotHeight + 20}
+                                  textAnchor="middle"
+                                  fill={isSelected ? '#fbbf24' : '#a1a1aa'}
+                                  fontSize="11"
+                                  fontWeight={isSelected ? '700' : '500'}
+                                >
+                                  R{pt.round}
+                                </text>
+                              </g>
+                            );
+                          })}
+                        </svg>
+                      );
+                    })()}
+                  </div>
+
+                  {/* Інформаційна картка вибраної точки на графіку */}
+                  {selectedChartPoint && (
+                    <div className="bg-zinc-950/85 border border-zinc-800 rounded-xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="space-y-1 min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-xs font-bold uppercase tracking-wider bg-red-500/15 text-red-400 border border-red-500/30 px-2 py-0.5 rounded">
+                            Етап {selectedChartPoint.round}
+                          </span>
+                          <span className="text-sm font-bold text-white truncate">
+                            {selectedChartPoint.raceName}
+                          </span>
+                        </div>
+                        {selectedChartPoint.tags.length > 0 && (
+                          <div className="flex flex-wrap gap-1 pt-0.5">
+                            {selectedChartPoint.tags.map((t) => (
+                              <span
+                                key={t.label}
+                                className={`text-[11px] px-2 py-0.5 rounded-full border ${
+                                  TAG_COLOR_STYLES[t.color] || TAG_COLOR_STYLES.emerald
+                                }`}
+                              >
+                                {t.label}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0">
+                        <span className="bg-amber-500/20 border border-amber-500/35 text-amber-300 px-3 py-1 rounded-lg text-xs font-extrabold whitespace-nowrap">
+                          Оцінка: {selectedChartPoint.rating} / 10
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleOpenRaceFromStats(
+                              selectedChartPoint.season,
+                              selectedChartPoint.round
+                            )
+                          }
+                          className="text-xs font-semibold text-sky-400 hover:text-sky-300 underline cursor-pointer whitespace-nowrap"
+                        >
+                          Відкрити картку →
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Рейтинг сезонів */}
               <div className="lg:col-span-5 bg-zinc-900/90 border border-zinc-800 rounded-2xl p-4 sm:p-6 space-y-4">
                 <h2 className="text-base sm:text-lg font-bold flex items-center gap-2">
                   <Star className="w-5 h-5 text-amber-400 fill-amber-400" /> Рейтинг сезонів
@@ -776,6 +1125,7 @@ export default function App() {
                 </div>
               </div>
 
+              {/* Найкращі гонки */}
               <div className="lg:col-span-7 bg-zinc-900/90 border border-zinc-800 rounded-2xl p-4 sm:p-6 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h2 className="text-base sm:text-lg font-bold flex items-center gap-2">
@@ -845,6 +1195,7 @@ export default function App() {
                 </div>
               </div>
 
+              {/* Персональний залік пілотів */}
               {stats.driverLeaderboard.length > 0 && (
                 <div className="lg:col-span-12 bg-zinc-900/90 border border-zinc-800 rounded-2xl p-4 sm:p-6 space-y-4">
                   <h2 className="text-base sm:text-lg font-bold flex items-center gap-2">
@@ -882,7 +1233,6 @@ export default function App() {
       ) : (
         /* ВКЛАДКА КАЛЕНДАРЯ ТА КАРТКИ ГОНОК */
         <main className="max-w-6xl mx-auto px-3 sm:px-4 py-4 sm:py-6 grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-6">
-          {/* Ліва колонка: Календар етапів (на мобільному ховається, коли обрано конкретну гонку) */}
           <section className={`lg:col-span-4 space-y-2 ${selectedRace ? 'hidden lg:block' : 'block'}`}>
             <h2 className="text-xs sm:text-sm font-semibold uppercase tracking-wider text-zinc-400 mb-3 flex items-center justify-between">
               <span>Календар {year}</span>
@@ -935,7 +1285,6 @@ export default function App() {
             )}
           </section>
 
-          {/* Права колонка: Картка вражень + Розблоковані факти */}
           <section className={`lg:col-span-8 ${!selectedRace ? 'hidden lg:block' : 'block'}`}>
             {!selectedRace ? (
               <div className="bg-gradient-to-br from-zinc-900/70 to-red-950/15 border border-zinc-800 rounded-2xl p-12 text-center space-y-2">
@@ -947,7 +1296,6 @@ export default function App() {
               </div>
             ) : (
               <div className="space-y-5 sm:space-y-6">
-                {/* Кнопка повернення до списку етапів на мобільному */}
                 <button
                   type="button"
                   onClick={() => setSelectedRace(null)}
@@ -960,7 +1308,6 @@ export default function App() {
                   onSubmit={handleSaveReview}
                   className="bg-zinc-900/90 border border-zinc-800 rounded-2xl p-4 sm:p-6 space-y-4 sm:space-y-5 shadow-xl"
                 >
-                  {/* Шапка картки етапу + компактна схема траси */}
                   <div className="border-b border-zinc-800 pb-4 sm:pb-5 space-y-3 sm:space-y-4">
                     <div className="flex flex-wrap items-start justify-between gap-2.5">
                       <div className="min-w-0">
@@ -1347,7 +1694,6 @@ export default function App() {
                   </div>
                 </form>
 
-                {/* Блок, який відкривається ТІЛЬКИ після оцінювання */}
                 {isUnlocked && (
                   <div className="bg-gradient-to-br from-zinc-900 via-zinc-900 to-emerald-950/25 border border-emerald-500/40 rounded-2xl p-4 sm:p-6 space-y-6 shadow-xl">
                     <div>
@@ -1420,7 +1766,6 @@ export default function App() {
                       )}
                     </div>
 
-                    {/* Звірка з офіційними результатами */}
                     <div>
                       <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
                         <h3 className="text-base sm:text-lg font-bold text-white">Офіційний протокол фінішу</h3>
@@ -1432,7 +1777,6 @@ export default function App() {
                         )}
                       </div>
 
-                      {/* Мобільний список карток (без обрізання тексту на вузькому екрані) */}
                       <div className="space-y-2 md:hidden">
                         {results.map((r) => {
                           const gained = Number(r.grid) > 0 ? Number(r.grid) - Number(r.position) : 0;
@@ -1487,7 +1831,6 @@ export default function App() {
                         })}
                       </div>
 
-                      {/* Десктопна таблиця (для екранів >= 768px) */}
                       <div className="hidden md:block overflow-x-auto">
                         <table className="w-full text-sm text-left">
                           <thead className="text-xs uppercase text-zinc-400 border-b border-zinc-800">
