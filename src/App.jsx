@@ -4,7 +4,7 @@ import {
   Flag, Star, Lock, Unlock, Trophy, Flame, AlertTriangle,
   Download, Upload, ExternalLink, CheckCircle2, RotateCcw,
   BarChart3, Calendar, ArrowUp, ArrowDown, X, Plus, UserX,
-  MapPin, Languages, Sparkles, Tag
+  MapPin, Languages, Sparkles, Tag, Cloud, CloudOff, RefreshCw, KeyRound
 } from 'lucide-react';
 import {
   fetchSeasonCalendar,
@@ -12,9 +12,16 @@ import {
   fetchWikiFacts,
   fetchCircuitMap,
 } from './services/f1Api';
+import {
+  findOrCreateTrackerGist,
+  pullFromGist,
+  pushToGist,
+  mergeSyncData,
+} from './services/gistSync';
 
 const STORAGE_KEY = 'f1_watch_reviews_v1';
 const CUSTOM_TAGS_KEY = 'f1_custom_tags_v1';
+const GIST_CFG_KEY = 'f1_gist_sync_cfg_v1';
 const F1_POINTS = [25, 18, 15, 12, 10, 8, 6, 4, 2, 1];
 const createEmptyTop10 = () => Array(10).fill('');
 
@@ -66,7 +73,19 @@ export default function App() {
   const [factLang, setFactLang] = useState('uk');
   const [loading, setLoading] = useState(false);
 
-  // Збережені власні теги користувача, щоб вони були доступні у всіх гонках
+  // Налаштування GitHub Gist синхронізації
+  const [gistCfg, setGistCfg] = useState(() => {
+    try {
+      return JSON.parse(localStorage.getItem(GIST_CFG_KEY)) || { token: '', gistId: '' };
+    } catch {
+      return { token: '', gistId: '' };
+    }
+  });
+  const [syncModalOpen, setSyncModalOpen] = useState(false);
+  const [tokenInput, setTokenInput] = useState(gistCfg.token || '');
+  const [syncStatus, setSyncStatus] = useState('idle'); // 'idle' | 'syncing' | 'synced' | 'error'
+  const [syncMessage, setSyncMessage] = useState('');
+
   const [savedCustomTags, setSavedCustomTags] = useState(() => {
     try {
       return JSON.parse(localStorage.getItem(CUSTOM_TAGS_KEY)) || [];
@@ -95,7 +114,7 @@ export default function App() {
     incidents: '',
     userTop10: createEmptyTop10(),
     dnfDrivers: [],
-    tags: [], // [{ label: '...', color: '...' }]
+    tags: [],
   });
 
   const [dnfSelect, setDnfSelect] = useState('');
@@ -109,6 +128,17 @@ export default function App() {
   }, [savedCustomTags]);
 
   useEffect(() => {
+    localStorage.setItem(GIST_CFG_KEY, JSON.stringify(gistCfg));
+  }, [gistCfg]);
+
+  // Автоматична синхронізація під час відкриття сторінки, якщо токен підключено
+  useEffect(() => {
+    if (!gistCfg.token) return;
+    runCloudSync(gistCfg.token, gistCfg.gistId, reviews, savedCustomTags, true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
     setLoading(true);
     setSelectedRace(null);
     fetchSeasonCalendar(year)
@@ -116,6 +146,43 @@ export default function App() {
       .catch(console.error)
       .finally(() => setLoading(false));
   }, [year]);
+
+  async function runCloudSync(token, existingGistId, currentReviews, currentTags, silent = false) {
+    if (!token) return;
+    setSyncStatus('syncing');
+    if (!silent) setSyncMessage('Синхронізація з GitHub Gist...');
+
+    try {
+      const localPayload = { reviews: currentReviews, customTags: currentTags };
+      const gistId = existingGistId || (await findOrCreateTrackerGist(token, localPayload));
+      const remotePayload = await pullFromGist(token, gistId);
+      const merged = mergeSyncData(localPayload, remotePayload);
+
+      await pushToGist(token, gistId, merged);
+
+      setReviews(merged.reviews);
+      setSavedCustomTags(merged.customTags);
+      setGistCfg({ token, gistId });
+      setSyncStatus('synced');
+      setSyncMessage(`Синхронізовано (${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })})`);
+    } catch (err) {
+      setSyncStatus('error');
+      setSyncMessage(err.message || 'Помилка синхронізації');
+    }
+  }
+
+  const handleConnectGist = async (e) => {
+    e.preventDefault();
+    if (!tokenInput.trim()) return;
+    await runCloudSync(tokenInput.trim(), '', reviews, savedCustomTags, false);
+  };
+
+  const handleDisconnectGist = () => {
+    setGistCfg({ token: '', gistId: '' });
+    setTokenInput('');
+    setSyncStatus('idle');
+    setSyncMessage('');
+  };
 
   const allAvailableTags = useMemo(() => {
     const map = new Map();
@@ -218,7 +285,23 @@ export default function App() {
       updatedAt: new Date().toISOString(),
     };
 
-    setReviews((prev) => ({ ...prev, [key]: savedEntry }));
+    const nextReviews = { ...reviews, [key]: savedEntry };
+    setReviews(nextReviews);
+
+    // Автоматично пушимо оновлення в приватний Gist, якщо він підключений
+    if (gistCfg.token && gistCfg.gistId) {
+      setSyncStatus('syncing');
+      pushToGist(gistCfg.token, gistCfg.gistId, {
+        reviews: nextReviews,
+        customTags: savedCustomTags,
+      })
+        .then(() => {
+          setSyncStatus('synced');
+          setSyncMessage(`Збережено в хмару (${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })})`);
+        })
+        .catch(() => setSyncStatus('error'));
+    }
+
     const fact = await fetchWikiFacts(selectedRace.url);
     setWikiFact(fact);
   };
@@ -226,12 +309,17 @@ export default function App() {
   const handleResetReview = () => {
     if (!selectedRace) return;
     const key = `${selectedRace.season}-${selectedRace.round}`;
-    setReviews((prev) => {
-      const copy = { ...prev };
-      delete copy[key];
-      return copy;
-    });
+    const nextReviews = { ...reviews };
+    delete nextReviews[key];
+    setReviews(nextReviews);
     setWikiFact(null);
+
+    if (gistCfg.token && gistCfg.gistId) {
+      pushToGist(gistCfg.token, gistCfg.gistId, {
+        reviews: nextReviews,
+        customTags: savedCustomTags,
+      }).catch(() => setSyncStatus('error'));
+    }
   };
 
   const updateTop10Slot = (index, driverFullName) => {
@@ -357,7 +445,6 @@ export default function App() {
 
     const topRaces = [...filteredEntries].sort((a, b) => b.rating - a.rating).slice(0, 10);
 
-    // Підрахунок популярності тегів
     const tagCounts = {};
     entries.forEach((item) => {
       item.tags.forEach((t) => {
@@ -421,7 +508,7 @@ export default function App() {
 
       {/* Шапка */}
       <header className="border-b border-zinc-800/80 bg-zinc-900/80 backdrop-blur-md sticky top-0 z-10">
-        <div className="max-w-6xl mx-auto px-4 py-3.5 flex flex-wrap items-center justify-between gap-4">
+        <div className="max-w-6xl mx-auto px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <div className="bg-gradient-to-br from-red-600 to-orange-600 p-2.5 rounded-xl shadow-lg shadow-red-600/25">
               <Flag className="w-5 h-5 text-white" />
@@ -457,7 +544,7 @@ export default function App() {
             </button>
           </nav>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2">
             {activeTab === 'calendar' && (
               <select
                 value={year}
@@ -470,21 +557,126 @@ export default function App() {
               </select>
             )}
 
+            {/* Кнопка Gist Cloud Sync */}
+            <button
+              onClick={() => setSyncModalOpen(true)}
+              title="Хмарна синхронізація через GitHub Gist"
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer transition ${
+                gistCfg.token
+                  ? syncStatus === 'error'
+                    ? 'bg-red-500/20 border-red-500/40 text-red-300'
+                    : 'bg-emerald-500/20 border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/30'
+                  : 'bg-zinc-800/90 border-zinc-700 text-zinc-300 hover:bg-zinc-700'
+              }`}
+            >
+              {syncStatus === 'syncing' ? (
+                <RefreshCw className="w-4 h-4 animate-spin text-amber-400" />
+              ) : gistCfg.token ? (
+                <Cloud className="w-4 h-4 text-emerald-400" />
+              ) : (
+                <CloudOff className="w-4 h-4 text-zinc-400" />
+              )}
+              <span>{gistCfg.token ? 'Gist Sync' : 'Підключити Gist'}</span>
+            </button>
+
             <button
               onClick={exportJson}
               title="Експорт оцінок у JSON"
-              className="flex items-center gap-1.5 bg-zinc-800/90 hover:bg-zinc-700 px-3 py-1.5 rounded-lg text-xs font-medium border border-zinc-700 cursor-pointer transition"
+              className="flex items-center gap-1.5 bg-zinc-800/90 hover:bg-zinc-700 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-zinc-700 cursor-pointer transition"
             >
-              <Download className="w-4 h-4 text-sky-400" /> Експорт
+              <Download className="w-4 h-4 text-sky-400" />
             </button>
 
-            <label className="flex items-center gap-1.5 bg-zinc-800/90 hover:bg-zinc-700 px-3 py-1.5 rounded-lg text-xs font-medium border border-zinc-700 cursor-pointer transition">
-              <Upload className="w-4 h-4 text-emerald-400" /> Імпорт
+            <label
+              title="Імпорт оцінок із JSON"
+              className="flex items-center gap-1.5 bg-zinc-800/90 hover:bg-zinc-700 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-zinc-700 cursor-pointer transition"
+            >
+              <Upload className="w-4 h-4 text-emerald-400" />
               <input type="file" accept=".json" onChange={importJson} className="hidden" />
             </label>
           </div>
         </div>
       </header>
+
+      {/* Модальне вікно налаштування GitHub Gist */}
+      {syncModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-zinc-900 border border-zinc-700 rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
+              <div className="flex items-center gap-2">
+                <Cloud className="w-5 h-5 text-emerald-400" />
+                <h3 className="font-bold text-base text-white">Синхронізація через GitHub Gist</h3>
+              </div>
+              <button
+                onClick={() => setSyncModalOpen(false)}
+                className="text-zinc-400 hover:text-white cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <p className="text-xs text-zinc-300 leading-relaxed">
+              Оцінки зберігаються у приватному файлі <code className="text-amber-300">f1-archive-log-data.json</code> у
+              твоєму акаунті GitHub. Введи однаковий Personal Access Token (з правом <code className="text-emerald-300">gist</code>) на
+              ПК і телефоні — дані об'єднаються автоматично.
+            </p>
+
+            <form onSubmit={handleConnectGist} className="space-y-3">
+              <div>
+                <label className="flex items-center gap-1.5 text-xs font-semibold text-zinc-300 mb-1.5">
+                  <KeyRound className="w-3.5 h-3.5 text-amber-400" /> GitHub Personal Access Token
+                </label>
+                <input
+                  type="password"
+                  placeholder="ghp_xxxxxxxxxxxxxxxxxxxx"
+                  value={tokenInput}
+                  onChange={(e) => setTokenInput(e.target.value)}
+                  className="w-full bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-2 text-xs text-zinc-100 focus:outline-none focus:border-emerald-500"
+                />
+              </div>
+
+              {syncMessage && (
+                <div
+                  className={`text-xs px-3 py-2 rounded-lg border ${
+                    syncStatus === 'error'
+                      ? 'bg-red-500/15 border-red-500/30 text-red-300'
+                      : 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300'
+                  }`}
+                >
+                  {syncMessage}
+                </div>
+              )}
+
+              {gistCfg.gistId && (
+                <div className="text-[11px] text-zinc-400">
+                  Прив'язаний Gist ID: <span className="font-mono text-zinc-200">{gistCfg.gistId}</span>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
+                <button
+                  type="submit"
+                  disabled={syncStatus === 'syncing'}
+                  className="flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-semibold px-4 py-2 rounded-xl text-xs cursor-pointer"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${syncStatus === 'syncing' ? 'animate-spin' : ''}`} />
+                  {gistCfg.token ? 'Синхронізувати зараз' : 'Підключити та синхронізувати'}
+                </button>
+
+                {gistCfg.token && (
+                  <button
+                    type="button"
+                    onClick={handleDisconnectGist}
+                    className="text-xs text-red-400 hover:text-red-300 cursor-pointer"
+                  >
+                    Відключити пристрій
+                  </button>
+                )}
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {activeTab === 'stats' ? (
         /* ВКЛАДКА СТАТИСТИКИ */
@@ -554,7 +746,6 @@ export default function App() {
                   )}
                 </div>
 
-                {/* Фільтр за тегами */}
                 {stats.usedTags.length > 0 && (
                   <div className="flex flex-wrap gap-1.5 pb-2 border-b border-zinc-800">
                     {stats.usedTags.map((t) => {
@@ -747,7 +938,6 @@ export default function App() {
                       </div>
                     </div>
 
-                    {/* Компактний блок схеми траси (жорстко обмежений по ширині та висоті) */}
                     {circuitMap?.imageUrl && (
                       <div className="bg-zinc-950/80 border border-zinc-800 rounded-xl p-3 flex items-center gap-4">
                         <div
@@ -799,7 +989,7 @@ export default function App() {
                     </div>
                   </div>
 
-                  {/* Блок тегів (пресети + створення власних тегів) */}
+                  {/* Блок тегів */}
                   <div className="bg-zinc-950/60 border border-zinc-800 rounded-xl p-4 space-y-3">
                     <label className="flex items-center gap-1.5 text-sm font-semibold text-zinc-200">
                       <Tag className="w-4 h-4 text-sky-400" /> Теги гонки (обери або створи власний)
@@ -826,7 +1016,6 @@ export default function App() {
                       })}
                     </div>
 
-                    {/* Додати власний тег */}
                     <div className="flex flex-wrap sm:flex-nowrap gap-2 pt-1">
                       <input
                         type="text"
